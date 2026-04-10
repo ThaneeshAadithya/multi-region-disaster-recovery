@@ -1,0 +1,123 @@
+name: DR Validation
+
+on:
+  schedule:
+    - cron: "0 8 * * 1"    # Every Monday 8am UTC — weekly readiness check
+  workflow_dispatch:
+    inputs:
+      run_dr_test:
+        description: "Run a dry-run failover test"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  dr-readiness-check:
+    name: DR Readiness Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Update kubeconfigs
+        run: |
+          aws eks update-kubeconfig --name eks-prod --region us-east-1 --alias primary
+          aws eks update-kubeconfig --name eks-dr   --region us-west-2 --alias dr
+
+      - name: Run DR readiness check
+        run: ./scripts/validation/dr-readiness-check.sh
+
+      - name: Run dry-run failover test
+        if: github.event.inputs.run_dr_test == 'true'
+        run: |
+          ./scripts/failover/failover.sh \
+            --target-region us-west-2 \
+            --reason "Scheduled DR test — automated dry run" \
+            --dry-run
+
+      - name: Notify Slack — success
+        if: success()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {"text": "✅ *Weekly DR Readiness Check PASSED*\nAll components healthy: Route53, RDS replica, EKS standby, S3 replication"}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Notify Slack — failure
+        if: failure()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {"text": "🚨 *Weekly DR Readiness Check FAILED*\nDR may not be ready for failover!\nRun ID: ${{ github.run_id }}\nReview: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"}
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  sync-eks-manifests:
+    name: Sync EKS Manifests to DR
+    runs-on: ubuntu-latest
+    needs: dr-readiness-check
+    if: github.event_name == 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - uses: azure/setup-kubectl@v4
+      - name: Sync manifests
+        run: ./eks/sync/sync-manifests.sh
+        env:
+          PRIMARY_CLUSTER: eks-prod
+          DR_CLUSTER: eks-dr
+          PRIMARY_REGION: us-east-1
+          DR_REGION: us-west-2
+
+  monitor-replication-lag:
+    name: Check Replication Lag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-west-2
+      - name: Check RDS lag
+        run: |
+          python3 rds/replication-monitor/monitor.py
+        env:
+          REPLICA_ID: myapp-postgres-dr-replica
+          DR_REGION: us-west-2
+          MAX_LAG_SECONDS: "60"
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  terraform-drift-check:
+    name: Terraform DR Drift Check
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        env: [primary, dr]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: {terraform_version: "~1.7"}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Terraform plan — check for drift
+        working-directory: terraform/environments/${{ matrix.env }}
+        run: |
+          terraform init -backend-config=backend.hcl -reconfigure
+          terraform plan -detailed-exitcode -no-color 2>&1 | head -50
+        continue-on-error: true

@@ -1,0 +1,73 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: dr-alerts
+  namespace: monitoring
+  labels:
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+    - name: dr.replication
+      rules:
+        - alert: RDSReplicationLagHigh
+          expr: aws_rds_replica_lag_maximum > 60
+          for: 5m
+          labels:
+            severity: warning
+            component: dr
+          annotations:
+            summary: "RDS cross-region replication lag >60s"
+            description: "Replica lag: {{ $value }}s. RPO at risk if lag exceeds 300s."
+            runbook_url: "https://github.com/YOUR_ORG/multi-region-disaster-recovery/runbooks/rds-replication-lag.md"
+
+        - alert: RDSReplicationLagCritical
+          expr: aws_rds_replica_lag_maximum > 300
+          for: 2m
+          labels:
+            severity: critical
+            component: dr
+          annotations:
+            summary: "RDS replication lag CRITICAL — RPO target breached"
+            description: "Replica lag: {{ $value }}s exceeds RPO target of 300s."
+
+        - alert: RDSReplicaDown
+          expr: aws_rds_database_connections_average{dbinstanceidentifier=~".*dr-replica.*"} == 0
+          for: 10m
+          labels:
+            severity: critical
+            component: dr
+          annotations:
+            summary: "DR RDS replica has no connections — replication may be broken"
+            description: "No database connections on DR replica for 10+ minutes."
+
+        - alert: S3ReplicationFailed
+          expr: aws_s3_replication_failed_operation_count_sum > 0
+          for: 15m
+          labels:
+            severity: warning
+            component: dr
+          annotations:
+            summary: "S3 cross-region replication failures detected"
+            description: "{{ $value }} S3 objects failed to replicate in the last 15 minutes."
+
+        - alert: DRClusterNodesUnhealthy
+          expr: |
+            kube_node_status_condition{condition="Ready",status="true",cluster="eks-dr"} == 0
+          for: 5m
+          labels:
+            severity: warning
+            component: dr
+          annotations:
+            summary: "DR EKS cluster has no ready nodes"
+            description: "DR EKS cluster is unhealthy — failover capacity unavailable."
+
+        - alert: Route53HealthCheckFailing
+          expr: aws_route53_health_check_status_minimum == 0
+          for: 2m
+          labels:
+            severity: critical
+            component: dr
+          annotations:
+            summary: "Route53 health check FAILING — DNS failover may trigger"
+            description: "Health check failure detected. If primary is degraded, Route53 will auto-failover in 20-30s."

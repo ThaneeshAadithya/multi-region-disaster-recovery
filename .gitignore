@@ -1,0 +1,15 @@
+.terraform/
+.terraform.lock.hcl
+*.tfplan
+*.tfstate
+*.tfstate.backup
+*.env
+.env.*
+kubeconfig
+*.pem
+*.key
+/tmp/
+rollout-audit.log
+.DS_Store
+.vscode/
+.idea/

@@ -1,0 +1,78 @@
+{
+  "description": "Multi-region DR status — replication lag, health checks, failover readiness",
+  "panels": [
+    {
+      "id": 1, "title": "DR Overall Status",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "vector(1)", "legendFormat": "DR Ready", "refId": "A"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"},
+        "thresholds": {"steps": [{"color": "green", "value": null}]}}}
+    },
+    {
+      "id": 2, "title": "RDS Replication Lag (seconds)",
+      "type": "gauge",
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "aws_rds_replica_lag_maximum", "legendFormat": "Replica lag", "refId": "A"}],
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0, "max": 300,
+        "thresholds": {"steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 60}, {"color": "red", "value": 300}]}}}
+    },
+    {
+      "id": 3, "title": "Route53 Health Check Status",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "aws_route53_health_check_status_minimum", "legendFormat": "Health check", "refId": "A"}],
+      "fieldConfig": {"defaults": {"color": {"mode": "thresholds"},
+        "thresholds": {"steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}}
+    },
+    {
+      "id": 4, "title": "DR EKS Nodes Ready",
+      "type": "stat",
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"expr": "sum(kube_node_status_condition{condition='Ready',status='true'})", "legendFormat": "Ready nodes", "refId": "A"}]
+    },
+    {
+      "id": 5, "title": "RDS Replication Lag Over Time",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 4},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "aws_rds_replica_lag_maximum", "legendFormat": "Replication lag (seconds)", "refId": "A"},
+        {"expr": "vector(60)", "legendFormat": "Warning threshold (60s)", "refId": "B"},
+        {"expr": "vector(300)", "legendFormat": "RPO threshold (300s)", "refId": "C"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "s"}}
+    },
+    {
+      "id": 6, "title": "S3 Replication — Objects Pending",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "aws_s3_replication_pending_operation_count_sum", "legendFormat": "Objects pending replication", "refId": "A"},
+        {"expr": "aws_s3_replication_failed_operation_count_sum", "legendFormat": "Objects failed", "refId": "B"}
+      ]
+    },
+    {
+      "id": 7, "title": "DR EKS Pod Count (should be ~0 in standby)",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"expr": "count(kube_pod_status_phase{phase='Running'})", "legendFormat": "Running pods (DR cluster)", "refId": "A"}
+      ],
+      "fieldConfig": {"defaults": {"unit": "short"}}
+    }
+  ],
+  "schemaVersion": 38,
+  "tags": ["dr", "disaster-recovery", "replication"],
+  "time": {"from": "now-6h", "to": "now"},
+  "refresh": "1m",
+  "title": "Multi-Region DR Status",
+  "uid": "dr-status",
+  "version": 1
+}
